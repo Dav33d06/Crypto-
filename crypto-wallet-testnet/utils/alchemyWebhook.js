@@ -3,13 +3,14 @@ const ALCHEMY_WEBHOOK_URL = 'https://dashboard.alchemy.com/api/update-webhook-ad
 
 /* Map network → webhook_id from environment */
 const WEBHOOK_IDS = {
+  BTC: process.env.ALCHEMY_WEBHOOK_ID_BTC || '',
   ERC20: process.env.ALCHEMY_WEBHOOK_ID_ERC20 || '',
   BEP20: process.env.ALCHEMY_WEBHOOK_ID_BEP20 || ''
 };
 
 /**
  * Add addresses to a specific network's Alchemy webhook.
- * @param {string} network - 'ERC20' or 'BEP20'
+ * @param {string} network - 'BTC', 'ERC20' or 'BEP20'
  * @param {string[]} addresses - addresses to add
  */
 async function addAddressesToWebhook(network, addresses) {

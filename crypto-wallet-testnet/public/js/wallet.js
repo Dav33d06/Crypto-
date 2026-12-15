@@ -33,7 +33,7 @@ function renderWalletOverview() {
   const availableEl = document.getElementById('wallet-total-available');
   const lockedEl = document.getElementById('wallet-total-locked');
   const countEl = document.getElementById('wallet-asset-count');
-  const decimals = selectedAsset === 'USDT' ? 2 : 6;
+  const decimals = selectedAsset === 'USDT' ? 2 : selectedAsset === 'BTC' ? 8 : 6;
   if (availableEl) availableEl.textContent = `${Number(balances[selectedAsset] || 0).toFixed(decimals)} ${selectedAsset}`;
   if (lockedEl) lockedEl.textContent = `${Number(lockedBalances[selectedAsset] || 0).toFixed(decimals)} ${selectedAsset}`;
   if (countEl) countEl.textContent = Object.values(balances).filter(v => Number(v) > 0).length;
@@ -53,7 +53,7 @@ function renderAssetSelector() {
   el.innerHTML = sorted.map(sym => `
     <div class="net-chip ${selectedAsset === sym ? 'active' : ''}" data-asset="${sym}" onclick="selectAsset('${sym}')">
       ${sym}
-      <span class="tag" style="margin-left: 6px;">${(balances[sym] || 0).toFixed(sym === 'USDT' ? 2 : 6)}</span>
+      <span class="tag" style="margin-left: 6px;">${(balances[sym] || 0).toFixed(sym === 'USDT' ? 2 : sym === 'BTC' ? 8 : 6)}</span>
     </div>`).join('');
 }
 

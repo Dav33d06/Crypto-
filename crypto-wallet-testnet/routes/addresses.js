@@ -9,8 +9,10 @@ router.get('/', auth, async (req, res) => {
 });
 
 router.post('/', auth, async (req, res) => {
-  const { label, address, network = 'TRC20' } = req.body;
+  const { label, address, network = 'BTC' } = req.body;
   if (!label || !address) return res.status(400).json({ error: 'Label and address required' });
+  const valid = network === 'BTC' ? /^(bc1[ac-hj-np-z02-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(address) : ['ERC20','BEP20'].includes(network) && /^0x[a-fA-F0-9]{40}$/.test(address);
+  if (!valid) return res.status(400).json({ error: 'Invalid address format for selected network' });
   try {
     const a = await Address.create({ user: req.user._id, label, address, network });
     res.json(a);

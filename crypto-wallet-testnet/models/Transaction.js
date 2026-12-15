@@ -27,6 +27,6 @@ const txSchema = new mongoose.Schema({
 });
 
 // Prevent duplicate on-chain deposits from being recorded more than once.
-txSchema.index({ network: 1, txHash: 1 }, { unique: true, partialFilterExpression: { txHash: { $type: 'string', $gt: '' } } });
+txSchema.index({ network: 1, txHash: 1, address: 1 }, { unique: true, partialFilterExpression: { txHash: { $type: 'string', $gt: '' } } });
 
 module.exports = mongoose.model('Transaction', txSchema);

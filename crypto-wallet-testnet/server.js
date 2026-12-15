@@ -14,8 +14,11 @@ const blockchainWatcher = require('./middleware/blockchainWatcher');
 const app = express();
 connectDB();
 
-// Behind a reverse proxy (nginx, Cloudflare, etc.) set TRUST_PROXY=1 so rate limits use the real client IP.
-if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY) || 1);
+// Railway terminates TLS and forwards the client IP. Trust exactly one proxy hop by default.
+// Set TRUST_PROXY=false only when running directly without a trusted reverse proxy.
+const trustProxySetting = process.env.TRUST_PROXY;
+if (trustProxySetting === 'false' || trustProxySetting === '0') app.set('trust proxy', false);
+else app.set('trust proxy', trustProxySetting ? Number(trustProxySetting) || 1 : 1);
 
 // Security headers. CSP is left off for now because pages use inline scripts; enable it once those are externalised.
 app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: 'same-origin' } }));

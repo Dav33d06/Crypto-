@@ -16,7 +16,6 @@ async function init() {
   document.getElementById('avatar').textContent = u.username[0].toUpperCase();
   document.getElementById('uname').textContent = u.username;
   document.getElementById('email').textContent = u.email;
-  document.getElementById('displayName').value = u.displayName || '';
   document.getElementById('country').value = u.country || '';
   document.getElementById('firstName').value = u.firstName || '';
   document.getElementById('lastName').value = u.lastName || '';
@@ -24,6 +23,13 @@ async function init() {
   if (u.dateOfBirth) {
     document.getElementById('dateOfBirth').value =
       new Date(u.dateOfBirth).toISOString().split('T')[0];
+  }
+
+  // Details are locked once identity is verified
+  if (u.kycStatus === 'verified') {
+    ['firstName', 'lastName', 'dateOfBirth', 'country'].forEach(id => { document.getElementById(id).disabled = true; });
+    document.getElementById('save-profile-btn').style.display = 'none';
+    document.getElementById('personal-note').textContent = 'Your identity is verified, so these details are locked. Contact support if something needs to be corrected.';
   }
 
   renderKyc(u);
@@ -718,7 +724,6 @@ window.saveProfile = async () => {
     await api('/api/profile/update', {
       method: 'PUT',
       body: JSON.stringify({
-        displayName: document.getElementById('displayName').value,
         country: document.getElementById('country').value,
         firstName: document.getElementById('firstName').value,
         lastName: document.getElementById('lastName').value,
@@ -727,7 +732,7 @@ window.saveProfile = async () => {
       })
     });
 
-    toast('Profile updated', 'success');
+    toast('Personal information saved', 'success');
 
   } catch (e) {
     toast(e.message, 'error');

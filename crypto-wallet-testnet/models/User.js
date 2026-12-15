@@ -12,7 +12,6 @@ const userSchema = new mongoose.Schema({
   // ============================================================
   // Profile
   // ============================================================
-  displayName: { type: String, default: '' },
   country:     { type: String, default: '' },
 
   // ============================================================
@@ -116,7 +115,8 @@ const userSchema = new mongoose.Schema({
   // ============================================================
   depositAddressIndex: { type: Number, default: null },
   depositAddresses: {
-    TRC20: { type: String, default: '' },
+    TRC20: { type: String, default: '' }, // legacy addresses retained for historical deposits
+    BTC: { type: String, default: '' },
     ERC20: { type: String, default: '' },
     BEP20: { type: String, default: '' }
   },

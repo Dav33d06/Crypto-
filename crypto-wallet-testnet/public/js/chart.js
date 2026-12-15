@@ -84,228 +84,160 @@ function initCandleChart() {
 }
 
 /* ---------------- HISTORICAL CANDLES ---------------- */
-async function loadHistoricalCandles(pair) {
-  const myGen = chartStreamGen;
-  const container = document.getElementById('candle-chart');
+let candleRequestController = null;
+let historicalCandlesAvailable = false;
+function stopCurrentStream() {
+  if (simulatedStreamHandle) { clearInterval(simulatedStreamHandle); simulatedStreamHandle = null; }
+  if (binanceWs) {
+    try { binanceWs.onopen = binanceWs.onmessage = binanceWs.onerror = binanceWs.onclose = null; binanceWs.close(); } catch {}
+    binanceWs = null;
+  }
+  if (candleRequestController) { try { candleRequestController.abort(); } catch {} candleRequestController = null; }
+}
+function normalizeBinanceCandles(rows) {
+  return rows.map(k => ({ time: Math.floor(Number(k[0]) / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4] }))
+    .filter(c => Number.isFinite(c.time) && c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0);
+}
+function normalizeBybitCandles(rows) {
+  return rows.slice().reverse().map(k => ({ time: Math.floor(+k[0] / 1000), open: +k[1], high: +k[2], low: +k[3], close: +k[4] }))
+    .filter(c => Number.isFinite(c.time) && c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0);
+}
+async function loadHistoricalCandles(pair, myGen = chartStreamGen) {
   const status = document.getElementById('chart-status');
-  if (status) status.textContent = 'Loading candles…';
-
+  historicalCandlesAvailable = false;
+  if (status) status.textContent = 'Loading live exchange candles…';
+  const interval = currentInterval;
+  const symbol = toBybitSymbol(pair);
+  const bybitInterval = BYBIT_INTERVALS[interval];
+  const controller = new AbortController();
+  candleRequestController = controller;
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  const providers = [
+    ['Binance', async () => {
+      const r = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=${encodeURIComponent(interval)}&limit=150`, { signal: controller.signal, cache: 'no-store' });
+      if (!r.ok) throw new Error(`Binance HTTP ${r.status}`);
+      return normalizeBinanceCandles(await r.json());
+    }],
+    ['Bybit', async () => {
+      const r = await fetch(`https://api.bybit.com/v5/market/kline?category=spot&symbol=${symbol}&interval=${bybitInterval}&limit=150`, { signal: controller.signal, cache: 'no-store' });
+      if (!r.ok) throw new Error(`Bybit HTTP ${r.status}`);
+      const j = await r.json();
+      if (j.retCode !== 0) throw new Error(j.retMsg || 'Bybit candle request failed');
+      return normalizeBybitCandles(j.result?.list || []);
+    }]
+  ];
   try {
-    // Same-origin authenticated endpoint avoids browser CORS failures and
-    // supplies reference candles when external feeds are down.
-    const data = await api(`/api/orders/candles/${encodeURIComponent(pair.replace('/', '-'))}?interval=${encodeURIComponent(currentInterval)}`);
-    if (myGen !== chartStreamGen) return;
-    const candles = Array.isArray(data.candles) ? data.candles : [];
-    if (!candles.length) throw new Error('The candle endpoint returned no data');
-    if (candleSeries) {
+    let candles = [], source = '';
+    const errors = [];
+    for (const [name, getCandles] of providers) {
+      if (myGen !== chartStreamGen) return false;
+      try {
+        candles = await getCandles();
+        if (candles.length) { source = name; break; }
+        throw new Error('No candles returned');
+      } catch (e) { errors.push(`${name}: ${e.message}`); }
+    }
+    if (myGen !== chartStreamGen) return false;
+    if (!candles.length) throw new Error(errors.join(' · ') || 'No exchange candle data available');
+    if (candleSeries && candleChart) {
       candleSeries.setData(candles);
       candleChart.timeScale().fitContent();
     }
+    historicalCandlesAvailable = true;
     const latest = candles[candles.length - 1];
     updatePriceDisplay(latest.close, pair);
-    if (status) status.textContent = 'Market reference candles';
-    return;
+    if (status) status.textContent = `Live market candles · ${source}`;
+    return true;
   } catch (e) {
-    console.warn('Server candle request failed; using local fallback candles:', e.message);
+    if (myGen !== chartStreamGen || e.name === 'AbortError') return false;
+    console.error(`Historical candles unavailable for ${pair}:`, e.message);
+    historicalCandlesAvailable = false;
+    if (status) status.textContent = 'Historical market data unavailable · trying live exchange stream';
+    if (candleSeries && candleChart) candleSeries.setData([]);
+    const priceEl = document.getElementById('pair-price');
+    if (priceEl) priceEl.textContent = '—';
+    window.__livePair = null;
+    return false;
+  } finally {
+    clearTimeout(timeout);
+    if (candleRequestController === controller) candleRequestController = null;
   }
-
-  // Last-resort client fallback keeps the chart visible if the server candle
-  // endpoint is temporarily unavailable during local development.
-  if (myGen !== chartStreamGen) return;
-  const seconds = ({ '1m':60, '5m':300, '15m':900, '1h':3600, '4h':14400, '1d':86400 })[currentInterval] || 60;
-  let price = Number(window.__livePrice) || 68000;
-  const now = Math.floor(Date.now() / (seconds * 1000)) * seconds;
-  const candles = [];
-  for (let i = 149; i >= 0; i--) {
-    const open = price;
-    const close = Math.max(0.00000001, open * (1 + (Math.random() - 0.5) * 0.008));
-    const wick = Math.max(open, close) * (0.0002 + Math.random() * 0.001);
-    candles.push({ time: now - i * seconds, open, high: Math.max(open, close) + wick, low: Math.max(0.00000001, Math.min(open, close) - wick), close });
-    price = close;
-  }
-  if (candleSeries) {
-    candleSeries.setData(candles);
-    candleChart.timeScale().fitContent();
-  }
-  updatePriceDisplay(candles[candles.length - 1].close, pair);
-  if (status) status.textContent = 'Market data delayed · reconnecting';
 }
 
 /* ---------------- LIVE STREAM ---------------- */
-async function startLiveStream(pair) {
-  // Bump generation — any previous stream is now stale
-  chartStreamGen++;
-  const myGen = chartStreamGen;
-  if (simulatedStreamHandle) { clearInterval(simulatedStreamHandle); simulatedStreamHandle = null; }
-
+async function startLiveStream(pair, myGen = chartStreamGen) {
+  if (myGen !== chartStreamGen) return;
   currentSymbol = toBinanceSymbol(pair);
   currentBybitSymbol = toBybitSymbol(pair);
   currentPairForLabel = pair;
-
-  // Close existing socket & null its handlers (prevents stray callbacks)
-  if (binanceWs) {
-    try {
-      binanceWs.onopen = null;
-      binanceWs.onmessage = null;
-      binanceWs.onerror = null;
-      binanceWs.onclose = null;
-      binanceWs.close();
-    } catch {}
-    binanceWs = null;
-  }
-
-  // Ask server which exchange works
-  let exchange = 'binance';
-  try {
-    const h = await fetch('/api/orders/health').then(r => r.json());
-    exchange = h.exchange || 'binance';
-  } catch (e) {
-    console.warn('Health check failed, defaulting to binance');
-  }
-
-  // Guard: user may have switched while we waited for health
-  if (myGen !== chartStreamGen) {
-    console.log('Aborting stale stream start');
-    return;
-  }
-
-  console.log(`Live stream via: ${exchange} for ${pair}`);
-
-  if (exchange === 'bybit' || exchange === 'coingecko') {
-    startBybitStream(myGen);
-  } else if (exchange === 'fallback') {
-    startSimulatedStream(myGen);
-  } else {
-    startBinanceStream(myGen);
-  }
+  // Binance first; Bybit is the only exchange fallback. Never treat a price API as a kline socket.
+  startBinanceStream(myGen);
 }
 
 function startBinanceStream(myGen) {
-  const url = `wss://stream.binance.com:9443/ws/${currentSymbol}@kline_${currentInterval}`;
-  let failed = false;
+  if (myGen !== chartStreamGen) return;
+  const symbol = currentSymbol.toUpperCase();
+  const interval = currentInterval;
+  const url = `wss://stream.binance.com:9443/ws/${currentSymbol}@kline_${interval}`;
   let ws;
-  try { ws = new WebSocket(url); } catch (e) { console.warn('Binance WebSocket unavailable:', e.message); startSimulatedStream(myGen); return; }
+  try { ws = new WebSocket(url); } catch (e) { console.warn('Binance WS unavailable:', e.message); startBybitStream(myGen); return; }
   binanceWs = ws;
-
-  ws.onopen = () => console.log('Binance WS connected');
-
-  ws.onmessage = (event) => {
-    if (myGen !== chartStreamGen) return;   // stale → ignore
+  let opened = false;
+  const openTimer = setTimeout(() => { if (!opened && myGen === chartStreamGen) { try { ws.close(); } catch {} startBybitStream(myGen); } }, 7000);
+  ws.onopen = () => { opened = true; clearTimeout(openTimer); };
+  ws.onmessage = event => {
+    if (myGen !== chartStreamGen || currentSymbol.toUpperCase() !== symbol || currentInterval !== interval) return;
     try {
-      const data = JSON.parse(event.data);
-      if (!data.k) return;
-      if (data.k.s !== currentSymbol.toUpperCase()) return;
-
-      const candle = {
-        time: Math.floor(data.k.t / 1000),
-        open: parseFloat(data.k.o),
-        high: parseFloat(data.k.h),
-        low: parseFloat(data.k.l),
-        close: parseFloat(data.k.c)
-      };
+      const data = JSON.parse(event.data); if (!data.k || data.k.s !== symbol) return;
+      const k = data.k;
+      const candle = { time: Math.floor(k.t / 1000), open: +k.o, high: +k.h, low: +k.l, close: +k.c };
       if (candleSeries) candleSeries.update(candle);
-
-      const now = Date.now();
-      if (now - lastPriceUpdate > 500) {
-        lastPriceUpdate = now;
-        updatePriceDisplay(candle.close, currentPairForLabel);
-      }
+      updatePriceDisplay(candle.close, currentPairForLabel);
+      const status = document.getElementById('chart-status'); if (status) status.textContent = historicalCandlesAvailable ? 'Live market data · Binance' : 'Live price stream · Binance (history unavailable)';
     } catch {}
   };
-
-  ws.onerror = () => {
-    if (myGen !== chartStreamGen) return;
-    if (failed) return;
-    failed = true;
-    console.warn('Binance WS failed — trying Bybit');
-    startBybitStream(myGen);
-  };
-  ws.onclose = () => {
-    if (myGen === chartStreamGen && !failed) startBybitStream(myGen);
-  };
+  ws.onerror = () => { if (myGen === chartStreamGen) { clearTimeout(openTimer); startBybitStream(myGen); } };
+  ws.onclose = () => { clearTimeout(openTimer); if (myGen === chartStreamGen && binanceWs === ws) startBybitStream(myGen); };
 }
 
 function startBybitStream(myGen) {
+  if (myGen !== chartStreamGen) return;
   if (binanceWs) {
-    try {
-      binanceWs.onopen = null;
-      binanceWs.onmessage = null;
-      binanceWs.onerror = null;
-      binanceWs.onclose = null;
-      binanceWs.close();
-    } catch {}
-    binanceWs = null;
+    const old = binanceWs; binanceWs = null;
+    try { old.onopen = old.onmessage = old.onerror = old.onclose = null; old.close(); } catch {}
   }
-
+  const symbol = currentBybitSymbol;
+  const interval = currentInterval;
   let ws;
   try { ws = new WebSocket('wss://stream.bybit.com/v5/public/spot'); }
-  catch (e) { console.warn('Bybit WebSocket unavailable:', e.message); startSimulatedStream(myGen); return; }
+  catch (e) { console.warn('Bybit WS unavailable:', e.message); setStreamUnavailable(myGen); return; }
   binanceWs = ws;
-
+  const openTimer = setTimeout(() => { if (ws.readyState !== WebSocket.OPEN && myGen === chartStreamGen) { try { ws.close(); } catch {} setStreamUnavailable(myGen); } }, 7000);
   ws.onopen = () => {
-    console.log('Bybit WS connected for', currentBybitSymbol);
-    ws.send(JSON.stringify({
-      op: 'subscribe',
-      args: [`kline.${BYBIT_INTERVALS[currentInterval]}.${currentBybitSymbol}`]
-    }));
+    if (myGen !== chartStreamGen) return;
+    clearTimeout(openTimer);
+    ws.send(JSON.stringify({ op: 'subscribe', args: [`kline.${BYBIT_INTERVALS[interval]}.${symbol}`] }));
   };
-
-  ws.onmessage = (event) => {
-    if (myGen !== chartStreamGen) return;   // stale → ignore
+  ws.onmessage = event => {
+    if (myGen !== chartStreamGen || currentBybitSymbol !== symbol || currentInterval !== interval) return;
     try {
       const data = JSON.parse(event.data);
-      if (!data.topic || !data.topic.startsWith(`kline.${BYBIT_INTERVALS[currentInterval]}.`)) return;
-      if (!data.data || !data.data[0]) return;
-
+      if (data.topic !== `kline.${BYBIT_INTERVALS[interval]}.${symbol}` || !data.data?.[0]) return;
       const k = data.data[0];
-      const candle = {
-        time: Math.floor(parseInt(k.start) / 1000),
-        open: parseFloat(k.open),
-        high: parseFloat(k.high),
-        low: parseFloat(k.low),
-        close: parseFloat(k.close)
-      };
+      const candle = { time: Math.floor(+k.start / 1000), open: +k.open, high: +k.high, low: +k.low, close: +k.close };
       if (candleSeries) candleSeries.update(candle);
-
-      const now = Date.now();
-      if (now - lastPriceUpdate > 500) {
-        lastPriceUpdate = now;
-        updatePriceDisplay(candle.close, currentPairForLabel);
-      }
+      updatePriceDisplay(candle.close, currentPairForLabel);
+      const status = document.getElementById('chart-status'); if (status) status.textContent = historicalCandlesAvailable ? 'Live market data · Bybit' : 'Live price stream · Bybit (history unavailable)';
     } catch {}
   };
-
-  ws.onerror = () => {
-    if (myGen !== chartStreamGen) return;
-    console.warn('Bybit WS failed — using simulated chart updates');
-    startSimulatedStream(myGen);
-  };
-  ws.onclose = () => {
-    if (myGen === chartStreamGen) startSimulatedStream(myGen);
-  };
+  ws.onerror = () => { clearTimeout(openTimer); if (myGen === chartStreamGen) setStreamUnavailable(myGen); };
+  ws.onclose = () => { clearTimeout(openTimer); if (myGen === chartStreamGen && binanceWs === ws) setStreamUnavailable(myGen); };
 }
-
-function startSimulatedStream(myGen) {
+function setStreamUnavailable(myGen) {
   if (myGen !== chartStreamGen) return;
-  if (simulatedStreamHandle) clearInterval(simulatedStreamHandle);
-  console.warn('Running simulated drift (no exchange reachable)');
-  let price = window.__livePrice || 68000;
-
-  simulatedStreamHandle = setInterval(() => {
-    if (myGen !== chartStreamGen) {
-      clearInterval(simulatedStreamHandle);   // stop when pair switches
-      simulatedStreamHandle = null;
-      return;
-    }
-    price = price * (1 + (Math.random() - 0.5) * 0.0005);
-    const seconds = ({'1m':60,'5m':300,'15m':900,'1h':3600,'4h':14400,'1d':86400})[currentInterval] || 60;
-    const bucket = Math.floor(Math.floor(Date.now() / 1000) / seconds) * seconds;
-
-    if (candleSeries) {
-      candleSeries.update({ time: bucket, open: price, high: price, low: price, close: price });
-    }
-    updatePriceDisplay(price, currentPairForLabel);
-  }, 3000);
+  if (binanceWs) { const old = binanceWs; binanceWs = null; try { old.onopen = old.onmessage = old.onerror = old.onclose = null; old.close(); } catch {} }
+  const status = document.getElementById('chart-status');
+  if (status) status.textContent = historicalCandlesAvailable ? 'Historical candles loaded · live stream unavailable' : 'Market data unavailable · Binance and Bybit are unreachable';
 }
 
 /* ---------------- PRICE DISPLAY ---------------- */
@@ -326,27 +258,34 @@ function updatePriceDisplay(price, pair) {
 
 /* ---------------- PUBLIC API ---------------- */
 window.initTradeChart = async function (pair) {
+  const myGen = ++chartStreamGen;
+  stopCurrentStream();
   currentPairForLabel = pair;
   initCandleChart();
-  await loadHistoricalCandles(pair);
-  await startLiveStream(pair);
+  await loadHistoricalCandles(pair, myGen);
+  if (myGen === chartStreamGen) await startLiveStream(pair, myGen);
 };
 
 window.setTradeChartInterval = async function (interval) {
-  if (!BYBIT_INTERVALS[interval]) return;
+  if (!BYBIT_INTERVALS[interval] || interval === currentInterval) return;
   currentInterval = interval;
-  if (candleChart) {
-    await loadHistoricalCandles(currentPairForLabel);
-    await startLiveStream(currentPairForLabel);
-  }
+  const pair = currentPairForLabel;
+  const myGen = ++chartStreamGen;
+  stopCurrentStream();
+  if (!candleChart) initCandleChart();
+  await loadHistoricalCandles(pair, myGen);
+  if (myGen === chartStreamGen) await startLiveStream(pair, myGen);
 };
 
 window.switchTradePair = async function (pair) {
+  if (!pair || pair === currentPairForLabel && window.__livePair === pair) return;
+  const myGen = ++chartStreamGen; // invalidate old messages before changing labels or awaiting network
+  stopCurrentStream();
   currentPairForLabel = pair;
-  if (!candleChart) {
-    await window.initTradeChart(pair);
-    return;
-  }
-  await loadHistoricalCandles(pair);
-  await startLiveStream(pair);
+  window.__livePair = null;
+  const priceEl = document.getElementById('pair-price'); if (priceEl) priceEl.textContent = '—';
+  const labelEl = document.getElementById('chart-pair-label'); if (labelEl) labelEl.textContent = `· ${pair}`;
+  if (!candleChart) initCandleChart();
+  await loadHistoricalCandles(pair, myGen);
+  if (myGen === chartStreamGen) await startLiveStream(pair, myGen);
 };

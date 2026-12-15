@@ -77,7 +77,7 @@ window.editUserWalletAddresses = async userId => {
     const data = await api(`/api/admin/users/${userId}/wallet-addresses`);
     title.textContent = `Deposit addresses · ${adminEscape(data.username)}`;
     const addresses = data.depositAddresses || {};
-    fields.innerHTML = ['TRC20','ERC20','BEP20'].map(network => `
+    fields.innerHTML = ['BTC','ERC20','BEP20'].map(network => `
       <div style="margin-bottom:14px;">
         <label>${network} deposit address</label>
         <input id="admin-wallet-${network}" type="text" autocomplete="off" spellcheck="false"
@@ -95,7 +95,7 @@ window.saveUserWalletAddresses = async userId => {
   const feedback = document.getElementById('admin-wallet-address-feedback');
   try {
     const addresses = {};
-    for (const network of ['TRC20','ERC20','BEP20']) {
+    for (const network of ['BTC','ERC20','BEP20']) {
       const input = document.getElementById(`admin-wallet-${network}`);
       const value = input.value.trim();
       if (value !== input.defaultValue) addresses[network] = value;

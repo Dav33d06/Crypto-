@@ -4,7 +4,7 @@ const addressSchema = new mongoose.Schema({
   user:    { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   label:   { type: String, required: true },
   address: { type: String, required: true },
-  network: { type: String, default: 'TRC20' },
+  network: { type: String, default: 'BTC' },
   createdAt:{ type: Date, default: Date.now }
 });
 

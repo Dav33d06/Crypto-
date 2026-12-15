@@ -43,24 +43,17 @@
     <section class="tab-pane" data-pane="account">
 <!-- ACCOUNT + KYC PERSONAL INFO -->
       <div class="card">
-        <h3>Account</h3>
-        <label>Display name</label>
-        <input id="displayName" placeholder="Your name" />
-
-        <label>Country</label>
-        <input id="country" placeholder="e.g. Nigeria" />
-
-        <h3 style="margin-top: 20px;">KYC Personal Info</h3>
-        <label>First name</label>
-        <input id="firstName" placeholder="As on your ID" />
-
-        <label>Last name</label>
-        <input id="lastName" placeholder="As on your ID" />
-
-        <label>Date of birth</label>
-        <input id="dateOfBirth" type="date" />
-
-        <button onclick="saveProfile()" style="width:100%; margin-top: 8px;">Save changes</button>
+        <h3>Personal information</h3>
+        <p class="tag" id="personal-note" style="margin-bottom:14px;">Used to verify your identity. Enter your details exactly as they appear on your ID.</p>
+        <div class="grid grid-2">
+          <div><label>First name</label><input id="firstName" placeholder="As on your ID" autocomplete="given-name" /></div>
+          <div><label>Last name</label><input id="lastName" placeholder="As on your ID" autocomplete="family-name" /></div>
+        </div>
+        <div class="grid grid-2">
+          <div><label>Date of birth</label><input id="dateOfBirth" type="date" /></div>
+          <div><label>Country of residence</label><input id="country" placeholder="e.g. United States" autocomplete="country-name" /></div>
+        </div>
+        <button id="save-profile-btn" onclick="saveProfile()" style="width:100%; margin-top: 8px;">Save changes</button>
       </div>
 
       
@@ -114,7 +107,7 @@
       <h4 style="margin:18px 0 8px;">Add an address</h4>
       <div class="grid grid-2">
         <div><label>Network</label>
-          <select id="wl-network"><option value="TRC20">Tron (TRC20)</option><option value="ERC20">Ethereum (ERC20)</option><option value="BEP20">BNB Chain (BEP20)</option></select></div>
+          <select id="wl-network"><option value="BTC">Bitcoin (BTC)</option><option value="ERC20">Ethereum (ERC20)</option><option value="BEP20">BNB Chain (BEP20)</option></select></div>
         <div><label>Label</label><input id="wl-label" maxlength="40" placeholder="e.g. My hardware wallet" /></div>
       </div>
       <label>Address</label>

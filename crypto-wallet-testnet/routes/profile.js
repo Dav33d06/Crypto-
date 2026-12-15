@@ -10,28 +10,35 @@ const router = express.Router();
 router.put('/update', auth, async (req, res) => {
   // twoFA and kycStatus are deliberately NOT accepted here: 2FA changes require a code (see /api/auth/2fa/*)
   // and KYC status is set by the document upload flow and by admin review.
-  const { displayName, country, firstName, lastName, dateOfBirth } = req.body;
+  const { country, firstName, lastName, dateOfBirth } = req.body;
   const user = await User.findById(req.user._id);
   if (!user) return res.status(404).json({ error: 'User not found' });
 
-  if (displayName !== undefined) user.displayName = displayName;
-  if (country !== undefined)     user.country = country;
-
-  // KYC personal info
-  if (firstName !== undefined) user.firstName = firstName;
-  if (lastName !== undefined)  user.lastName = lastName;
+  const clean = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const next = {};
+  if (country !== undefined)   next.country = clean(country, 56);
+  if (firstName !== undefined) next.firstName = clean(firstName, 50);
+  if (lastName !== undefined)  next.lastName = clean(lastName, 50);
   if (dateOfBirth !== undefined) {
     if (!dateOfBirth) {
-      user.dateOfBirth = null;
+      next.dateOfBirth = null;
     } else {
       const dob = new Date(dateOfBirth);
       if (isNaN(dob.getTime())) return res.status(400).json({ error: 'Invalid date of birth' });
       const age = (Date.now() - dob.getTime()) / (365.25 * 24 * 3600 * 1000);
       if (age < 18) return res.status(400).json({ error: 'You must be 18 or older' });
       if (age > 120) return res.status(400).json({ error: 'Invalid date of birth' });
-      user.dateOfBirth = dob;
+      next.dateOfBirth = dob;
     }
   }
+
+  // Once identity is verified these details are locked (changes go through support)
+  if (user.kycStatus === 'verified') {
+    const same = (a, b) => (a instanceof Date || b instanceof Date) ? (a ? new Date(a).getTime() : null) === (b ? new Date(b).getTime() : null) : String(a ?? '') === String(b ?? '');
+    const changed = Object.keys(next).some(k => !same(next[k], user[k]));
+    if (changed) return res.status(403).json({ error: 'Your identity is verified, so these details are locked. Contact support to change them.' });
+  }
+  Object.assign(user, next);
 
   await user.save();
   const safe = await User.findById(user._id).select('-password -twoFASecret -securityQuestions');

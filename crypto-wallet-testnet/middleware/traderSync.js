@@ -30,9 +30,10 @@ function makeHistory(roi, days = 180) {
    Each trader's audience AUM changes at its own random moment: followers joining or leaving,
    larger deposits or withdrawals, and market movement on allocated funds.
    ------------------------------------------------------------ */
-const AVG_ALLOCATION = { diamond: 2400, gold: 1100, silver: 520, bronze: 260 };
+// Typical USDT allocated per follower, by tier (kept modest: this is a young platform)
+const AVG_ALLOCATION = { diamond: 1300, gold: 650, silver: 330, bronze: 150 };
 const stableUnit = t => parseInt(String(t._id).slice(-6), 16) / 0xffffff;       // stable 0..1 per trader
-const allocUnit = t => (AVG_ALLOCATION[t.tier] || 260) * (0.7 + 0.9 * stableUnit(t));
+const allocUnit = t => (AVG_ALLOCATION[t.tier] || 150) * (0.75 + 0.5 * stableUnit(t));
 const between = (a, b) => a + Math.random() * (b - a);
 
 function nextAumDelayMs() {
@@ -49,34 +50,46 @@ async function updateAum() {
     const now = new Date();
     const due = await CopyTrader.find({
       active: true, user: null,
-      $or: [{ aumSeeded: { $ne: true } }, { nextAumAt: null }, { nextAumAt: { $lte: now } }]
-    }).select('tier followers aumBase aumSeeded').lean();
+      $or: [{ aumSeeded: { $ne: true } }, { aumAnchor: { $in: [0, null] } }, { followersAnchor: { $in: [0, null] } }, { nextAumAt: null }, { nextAumAt: { $lte: now } }]
+    }).select('tier followers aumBase aumSeeded aumAnchor followersAnchor').lean();
     if (!due.length) return;
 
     const allocations = await realAllocations();
     const ops = [];
     for (const t of due) {
-      if (!t.aumSeeded) {
+      // (Re)anchor: first run, or a trader created before anchors existed. An admin-supplied AUM is stored as the anchor.
+      if (!t.aumSeeded || !(t.aumAnchor > 0) || !(t.followersAnchor > 0)) {
+        const followersAnchor = Math.max(1, Number(t.followers || 0));
+        const aumAnchor = t.aumSeeded && t.aumAnchor > 0 ? t.aumAnchor : baselineAum(t);
         ops.push({ updateOne: { filter: { _id: t._id }, update: { $set: {
-          aumBase: baselineAum(t), aumSeeded: true, nextAumAt: new Date(Date.now() + between(1_000, 40_000))
+          aumBase: aumAnchor, aumAnchor, followersAnchor, aumSeeded: true, nextAumAt: new Date(Date.now() + between(1_000, 40_000))
         } } } });
         continue;
       }
+
       const realCount = (allocations.get(String(t._id)) || {}).count || 0;
-      let base = Number(t.aumBase || 0);
+      const perFollower = t.aumAnchor / t.followersAnchor;
       let followers = Number(t.followers || 0);
-      const unit = allocUnit(t);
+      let base = Number(t.aumBase || 0);
+
       const roll = Math.random();
-      if (roll < 0.30) {                                  // followers join or leave
-        const n = 1 + Math.floor(Math.random() * 3);
-        const joined = Math.random() < 0.62;
-        followers = Math.max(realCount, followers + (joined ? n : -n));
-        base = Math.max(0, base + (joined ? n : -n) * unit * between(0.6, 1.4));
+      if (roll < 0.30) {                                  // followers join or leave (slight net growth)
+        const n = 1 + Math.floor(Math.random() * 2);
+        const joined = Math.random() < 0.52;
+        const next = Math.round(Math.min(t.followersAnchor * 1.8, Math.max(t.followersAnchor * 0.7, realCount, followers + (joined ? n : -n))));
+        base += (next - followers) * perFollower * between(0.6, 1.4);
+        followers = next;
       } else if (roll < 0.40) {                           // larger deposit or withdrawal by existing followers
-        base *= 1 + (Math.random() < 0.6 ? 1 : -1) * between(0.01, 0.035);
+        base *= 1 + (Math.random() < 0.5 ? 1 : -1) * between(0.01, 0.03);
       } else {                                            // market movement on allocated funds
-        base *= 1 + between(-0.0045, 0.0055);
+        base *= 1 + between(-0.004, 0.004);
       }
+
+      // Gravitate back toward what the follower count justifies, and stay inside a sensible band
+      const target = perFollower * Math.max(0, followers - realCount);
+      base += (target - base) * 0.06;
+      base = Math.min(target * 1.3, Math.max(target * 0.75, base));
+
       ops.push({ updateOne: { filter: { _id: t._id }, update: { $set: {
         aumBase: round(Math.max(0, base)), followers, nextAumAt: new Date(Date.now() + nextAumDelayMs())
       } } } });

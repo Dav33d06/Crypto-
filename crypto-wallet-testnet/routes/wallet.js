@@ -12,7 +12,7 @@ const { deriveAddress } = require('../utils/hdwallet');
 const { addAddressesToWebhook } = require('../utils/alchemyWebhook');
 const router = express.Router();
 
-const SUPPORTED_NETWORKS = ['TRC20', 'ERC20', 'BEP20'];
+const SUPPORTED_NETWORKS = ['BTC', 'ERC20', 'BEP20'];
 
 /* Assign the next available address index, then derive addresses */
 async function ensureAllAddresses(user) {
@@ -23,8 +23,8 @@ async function ensureAllAddresses(user) {
     user.depositAddressIndex = (lastUser?.depositAddressIndex ?? -1) + 1;
   }
 
-  const SUPPORTED_NETWORKS = ['TRC20', 'ERC20', 'BEP20'];
-  const newAddresses = { ERC20: [], BEP20: [] };
+  const SUPPORTED_NETWORKS = ['BTC', 'ERC20', 'BEP20'];
+  const newAddresses = { BTC: [], ERC20: [], BEP20: [] };
 
   if (!user.depositAddresses) user.depositAddresses = {};
 
@@ -32,9 +32,7 @@ async function ensureAllAddresses(user) {
     if (!user.depositAddresses[network]) {
       try {
         user.depositAddresses[network] = deriveAddress(network, user.depositAddressIndex);
-        if (network === 'ERC20' || network === 'BEP20') {
-          newAddresses[network].push(user.depositAddresses[network].toLowerCase());
-        }
+        newAddresses[network].push(network === 'BTC' ? user.depositAddresses[network] : user.depositAddresses[network].toLowerCase());
       } catch (e) {
         console.warn(`Could not derive ${network} address for ${user.username}:`, e.message);
       }
@@ -43,7 +41,8 @@ async function ensureAllAddresses(user) {
 
   await user.save();
 
-  // Register new EVM addresses with Alchemy webhooks (non-blocking)
+  // Register new BTC and EVM addresses with their Alchemy webhooks (non-blocking)
+  if (newAddresses.BTC.length) addAddressesToWebhook('BTC', newAddresses.BTC).catch(() => {});
   if (newAddresses.ERC20.length) {
     addAddressesToWebhook('ERC20', newAddresses.ERC20).catch(() => {});
   }
@@ -99,10 +98,10 @@ router.get('/transactions/:id', auth, async (req, res) => {
 /* Manual deposit fallback — creates a pending deposit for admin review */
 router.post('/deposit', auth, async (req, res) => {
   try {
-    const { currency = 'USDT', network = 'TRC20', note = '' } = req.body;
+    const { currency = 'USDT', network = 'BTC', note = '' } = req.body;
 
     const SUPPORTED = {
-      TRC20: ['USDT'],
+      BTC: ['BTC'],
       ERC20: ['USDT', 'ETH'],
       BEP20: ['USDT', 'BNB']
     };
@@ -111,7 +110,7 @@ router.post('/deposit', auth, async (req, res) => {
     }
 
     const requiredConfs = {
-      TRC20: 19, ERC20: 12, BEP20: 15
+      BTC: 3, ERC20: 12, BEP20: 15
     }[network];
 
     const user = await User.findById(req.user._id);
@@ -166,7 +165,7 @@ router.post('/withdraw', auth, async (req, res) => {
   const note = String(req.body.note || '').slice(0, 500);
   const code = String(req.body.code || '').replace(/\s/g, '');
   const fees = {
-    TRC20: { USDT: { fee: 1, min: 10 } },
+    BTC: { BTC: { fee: 0.00002, min: 0.0001 } },
     ERC20: { USDT: { fee: 8, min: 20 }, ETH: { fee: 0.003, min: 0.005 } },
     BEP20: { USDT: { fee: 0.5, min: 5 }, BNB: { fee: 0.001, min: 0.05 } }
   };
@@ -176,7 +175,7 @@ router.post('/withdraw', auth, async (req, res) => {
   if (amount < rule.min) return res.status(400).json({ error: `Minimum withdrawal is ${rule.min} ${currency}` });
   if (amount <= rule.fee) return res.status(400).json({ error: `Amount must exceed the ${rule.fee} ${currency} network fee` });
   if (!address || address.length < 10 || address.length > 200) return res.status(400).json({ error: 'Invalid destination address' });
-  if (network === 'TRC20' && !/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address)) return res.status(400).json({ error: 'Invalid TRC20 address format' });
+  if (network === 'BTC' && !/^(bc1[ac-hj-np-z02-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(address)) return res.status(400).json({ error: 'Invalid Bitcoin mainnet address format' });
   if (['ERC20','BEP20'].includes(network) && !/^0x[a-fA-F0-9]{40}$/.test(address)) return res.status(400).json({ error: `Invalid ${network} address format` });
 
   const user = await User.findById(req.user._id);
@@ -225,7 +224,7 @@ router.post('/withdraw', auth, async (req, res) => {
       }], { session });
       tx = created[0].toObject();
     });
-    await notify(req.user._id, 'withdraw', 'Withdrawal requested', `${amount} ${currency} (${amount - rule.fee} after fee) to ${address.slice(0, 10)}… is awaiting review.`).catch(() => {});
+    await notify(req.user._id, 'withdraw', 'Withdrawal requested', `${amount} ${currency} (${amount - rule.fee} after fee) to ${address.slice(0, 10)}… is processing.`).catch(() => {});
     res.status(201).json(tx);
   } catch (e) { res.status(/Insufficient|already been used/.test(e.message) ? 400 : 500).json({ error: e.message }); }
   finally { await session.endSession(); }
@@ -235,10 +234,10 @@ router.post('/withdraw', auth, async (req, res) => {
    WITHDRAWAL WHITELIST
    ============================================================ */
 const WHITELIST_COOLDOWN_HOURS = Number(process.env.WHITELIST_COOLDOWN_HOURS || 24);
-const addressKey = a => (/^0x/i.test(a) ? a.toLowerCase() : a);
+const addressKey = a => (/^(0x|bc1)/i.test(a) ? a.toLowerCase() : a);
 
 function validAddress(network, address) {
-  if (network === 'TRC20') return /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address);
+  if (network === 'BTC') return /^(bc1[ac-hj-np-z02-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(address);
   if (network === 'ERC20' || network === 'BEP20') return /^0x[a-fA-F0-9]{40}$/.test(address);
   return false;
 }

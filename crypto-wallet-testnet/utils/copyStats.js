@@ -14,7 +14,7 @@ const round2 = n => Math.round(Number(n || 0) * 100) / 100;
 /* Public trader shape: assets under management = seeded audience AUM + real allocations on the platform. */
 function withAum(trader, allocations) {
   const real = allocations.get(String(trader._id)) || { count: 0, sum: 0 };
-  const { aumBase, aumSeeded, nextAumAt, totalEarned, user, ...rest } = trader;
+  const { aumBase, aumSeeded, aumAnchor, followersAnchor, nextAumAt, totalEarned, user, ...rest } = trader;
   return { ...rest, aum: round2(Number(aumBase || 0) + real.sum) };
 }
 

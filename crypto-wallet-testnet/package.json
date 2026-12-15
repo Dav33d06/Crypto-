@@ -4,7 +4,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js"
+    "dev": "nodemon server.js",
+    "migrate:btc-index": "node scripts/migrate-btc-deposit-index.js"
   },
   "dependencies": {
     "@scure/bip32": "^2.4.0",

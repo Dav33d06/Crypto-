@@ -20,7 +20,7 @@ const { notify } = require('../middleware/notify');
 const router = express.Router();
 router.use(auth, adminOnly);
 
-const safeUserFields = 'username email role displayName country kycStatus kycDocuments kycSelfie firstName lastName dateOfBirth balances locked isBanned createdAt lastLogin';
+const safeUserFields = 'username email role country kycStatus kycDocuments kycSelfie firstName lastName dateOfBirth balances locked isBanned createdAt lastLogin';
 const ADMIN_ASSETS = ['USDT','BTC','ETH','SOL','BNB','XRP','ADA','DOGE','LTC','TRX','DOT','AVAX','LINK','BCH','TON','NEAR','ATOM','UNI'];
 const pageArgs = req => ({ page: Math.max(1, parseInt(req.query.page, 10) || 1), limit: Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20)) });
 
@@ -59,7 +59,7 @@ router.get('/users/:id/wallet-addresses', async (req, res) => {
   } catch (e) { res.status(400).json({ error: 'Could not load user wallet addresses' }); }
 });
 router.patch('/users/:id/wallet-addresses', async (req, res) => {
-  const allowed = ['TRC20','ERC20','BEP20'];
+  const allowed = ['BTC','ERC20','BEP20'];
   const changes = req.body.addresses && typeof req.body.addresses === 'object'
     ? req.body.addresses
     : { [String(req.body.network || '').toUpperCase()]: req.body.address };
@@ -68,7 +68,7 @@ router.patch('/users/:id/wallet-addresses', async (req, res) => {
     return res.status(400).json({ error: 'Provide a non-empty valid address for each changed network' });
   for (const [network, address] of entries) {
     if (!address) continue;
-    const valid = network === 'TRC20' ? /^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(address) : /^0x[a-fA-F0-9]{40}$/.test(address);
+    const valid = network === 'BTC' ? /^(bc1[ac-hj-np-z02-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/.test(address) : /^0x[a-fA-F0-9]{40}$/.test(address);
     if (!valid) return res.status(400).json({ error: `Invalid ${network} address format` });
   }
   try {
@@ -86,7 +86,7 @@ router.patch('/users/:id/wallet-addresses', async (req, res) => {
     await user.save();
     const { addAddressesToWebhook } = require('../utils/alchemyWebhook');
     for (const item of changed) {
-      if (item.address && ['ERC20','BEP20'].includes(item.network))
+      if (item.address && ['BTC','ERC20','BEP20'].includes(item.network))
         addAddressesToWebhook(item.network, [item.address.toLowerCase()]).catch(() => {});
     }
     await notify(user._id, 'system', 'Wallet deposit address updated', `Your deposit address has been updated. Please verify the network and address shown in your wallet before sending funds.`).catch(() => {});
@@ -171,7 +171,7 @@ router.post('/transactions/:id/:action', async (req, res) => {
           const locked = Number(user.locked?.[tx.currency] || 0);
           if (locked + 1e-8 < tx.amount) throw new Error('Locked balance is inconsistent; approval stopped');
           user.set(`locked.${tx.currency}`, Number((locked - tx.amount).toFixed(12)));
-          notice = ['withdraw', 'Withdrawal approved', `${tx.amount} ${tx.currency} withdrawal approved for processing.`];
+          notice = ['withdraw', 'Withdrawal approved', `${tx.amount} ${tx.currency} withdrawal approved and processed.`];
         }
         tx.status = 'completed';
       } else {

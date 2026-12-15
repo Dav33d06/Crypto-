@@ -290,7 +290,8 @@ router.post('/populate', auth, async (req, res) => {
                    : tier === 'silver'  ? rndBetween(48, 66, 0)
                    :                       rndBetween(40, 58, 0);
       const totalTrades = Math.floor(Math.random() * 4000) + 50;
-      const followers = Math.floor(Math.random() * 3000 * (tier === 'diamond' ? 3 : 1));
+      const [fMin, fMax] = { diamond: [1200, 4500], gold: [500, 2200], silver: [150, 900], bronze: [10, 250] }[tier] || [10, 250];
+      const followers = fMin + Math.floor(Math.random() * (fMax - fMin));
 
       toInsert.push({
         displayName: name,
@@ -386,6 +387,72 @@ router.post('/admin/relations/:id/stop', auth, async (req, res) => {
   } catch (e) { sendError(res, e, 'Could not stop this copy'); }
 });
 
+/* Global copy platform fee — admin only. */
+router.get('/admin/platform-fee', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+    const setting = await Settings.findOne({ key: 'copyPlatformFeePercent' }).lean();
+    res.json({ platformFeePercent: setting ? Number(setting.value) : 2 });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+router.post('/admin/platform-fee', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+    const fee = Number(req.body.platformFeePercent);
+    if (!Number.isFinite(fee) || fee < 0 || fee > 20) return res.status(400).json({ error: 'Platform fee must be between 0 and 20%' });
+    await Settings.findOneAndUpdate({ key: 'copyPlatformFeePercent' }, { $set: { value: fee } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    res.json({ platformFeePercent: fee });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* Edit a specific active copy's PnL and/or the linked trader's displayed stats. */
+router.post('/admin/relations/:id/edit', auth, async (req, res) => {
+  try {
+    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin only' });
+    const rel = await CopyRelation.findById(req.params.id).populate('trader');
+    if (!rel) return res.status(404).json({ error: 'Copy relation not found' });
+    const { pnl, roi30d, winRate, followers, totalTrades } = req.body;
+    if (pnl !== undefined) {
+      const value = Number(pnl);
+      if (!Number.isFinite(value) || Math.abs(value) > 1000000000) return res.status(400).json({ error: 'Invalid PnL value' });
+      rel.pnl = Number(value.toFixed(8));
+      await rel.save();
+    }
+    const stats = {};
+    if (roi30d !== undefined) { const v = Number(roi30d); if (!Number.isFinite(v) || v < -100 || v > 1000) return res.status(400).json({ error: 'ROI must be between -100% and 1000%' }); stats.roi30d = v; }
+    if (winRate !== undefined) { const v = Number(winRate); if (!Number.isFinite(v) || v < 0 || v > 100) return res.status(400).json({ error: 'Win rate must be between 0 and 100%' }); stats.winRate = v; }
+    if (followers !== undefined) { const v = Number(followers); if (!Number.isInteger(v) || v < 0 || v > 100000000) return res.status(400).json({ error: 'Followers must be a non-negative whole number' }); stats.followers = v; }
+    if (totalTrades !== undefined) { const v = Number(totalTrades); if (!Number.isInteger(v) || v < 0 || v > 100000000) return res.status(400).json({ error: 'Trades must be a non-negative whole number' }); stats.totalTrades = v; }
+    if (Object.keys(stats).length) {
+      if (!rel.trader) return res.status(400).json({ error: 'Linked trader not found' });
+      const trader = rel.trader;
+      // Changing followers re-anchors AUM so it keeps the same amount per follower and the edit sticks.
+      if (stats.followers !== undefined && !trader.user && trader.aumSeeded && trader.followersAnchor > 0 && trader.aumAnchor > 0) {
+        const perFollower = trader.aumAnchor / trader.followersAnchor;
+        trader.followersAnchor = Math.max(1, stats.followers);
+        trader.aumAnchor = round(perFollower * trader.followersAnchor);
+        trader.aumBase = trader.aumAnchor;
+      }
+      Object.assign(trader, stats);
+      if (stats.roi30d !== undefined) {
+        trader.performanceHistory = trader.performanceHistory || [];
+        const today = new Date(); today.setHours(12, 0, 0, 0);
+        const last = trader.performanceHistory[trader.performanceHistory.length - 1];
+        if (last && new Date(last.date).toDateString() === today.toDateString()) last.roi30d = stats.roi30d;
+        else trader.performanceHistory.push({ date: today, roi30d: stats.roi30d });
+        if (trader.performanceHistory.length > 180) trader.performanceHistory = trader.performanceHistory.slice(-180);
+      }
+      await trader.save();
+      // An admin-set ROI is a new displayed baseline, not an automatic gain/loss event.
+      if (stats.roi30d !== undefined) {
+        await CopyRelation.updateMany({ trader: trader._id, active: true }, { $set: { lastTraderRoi: stats.roi30d } });
+      }
+    }
+    res.json({ relation: rel, trader: rel.trader });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 /* POST import traders from CSV — admin only */
 router.post('/import', auth, upload.single('file'), async (req, res) => {
   try {
@@ -433,6 +500,11 @@ router.post('/import', auth, upload.single('file'), async (req, res) => {
         totalTrades: header.includes('totaltrades') ? (Number(cols[idx('totaltrades')]) || 0) : 0,
         performanceFee: header.includes('performancefee') ? (Number(cols[idx('performancefee')]) || 10) : 10,
         platformFee: header.includes('platformfee') ? (Number(cols[idx('platformfee')]) || 2) : 2,
+        ...(header.includes('aum') && Number(cols[idx('aum')]) > 0 ? {
+          // Optional: set the AUM this trader starts from; otherwise it is derived from followers and tier
+          aumBase: Number(cols[idx('aum')]), aumAnchor: Number(cols[idx('aum')]), aumSeeded: true,
+          followersAnchor: Math.max(1, Number(cols[idx('followers')]) || 1), nextAumAt: new Date(Date.now() + 5000 + Math.random() * 60000)
+        } : {}),
         active: true
       });
     }

@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const withdrawalAddressSchema = new mongoose.Schema({
   user:       { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   label:      { type: String, default: '', maxlength: 40, trim: true },
-  network:    { type: String, enum: ['TRC20', 'ERC20', 'BEP20'], required: true },
+  network:    { type: String, enum: ['BTC', 'TRC20', 'ERC20', 'BEP20'], required: true },
   address:    { type: String, required: true },
   addressKey: { type: String, required: true },          // normalised for comparison (lower-cased for 0x addresses)
   createdAt:  { type: Date, default: Date.now },

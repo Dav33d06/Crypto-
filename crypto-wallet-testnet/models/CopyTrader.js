@@ -17,6 +17,8 @@ const copyTraderSchema = new mongoose.Schema({
   totalEarned:    { type: Number, default: 0 },          // performance fees actually paid to this trader
   aumBase:        { type: Number, default: 0 },          // assets under management from the trader's wider audience
   aumSeeded:      { type: Boolean, default: false },
+  aumAnchor:      { type: Number, default: 0 },          // the AUM this trader gravitates around (scales with followers)
+  followersAnchor:{ type: Number, default: 0 },          // follower count when the anchor was set; keeps follower drift bounded
   nextAumAt:      { type: Date,   default: null },       // when the audience AUM next changes (randomised per trader)
   performanceHistory: [{ date: { type: Date, required: true }, roi30d: { type: Number, required: true } }],
 

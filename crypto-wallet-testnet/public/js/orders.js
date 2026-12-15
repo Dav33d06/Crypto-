@@ -131,8 +131,10 @@ function updateAvailHint() {
 
 window.setSide = function (side) {
   currentSide = side;
-  document.getElementById('btn-buy').classList.toggle('secondary', side !== 'buy');
-  document.getElementById('btn-sell').classList.toggle('secondary', side !== 'sell');
+  const buyBtn = document.getElementById('btn-buy'), sellBtn = document.getElementById('btn-sell');
+  buyBtn.classList.toggle('secondary', side !== 'buy');
+  sellBtn.classList.toggle('secondary', side !== 'sell');
+  sellBtn.classList.toggle('danger', side === 'sell');   // selected Sell shows red, selected Buy shows green
   updateSubmitLabel();
   updateAvailHint();
 };

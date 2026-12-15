@@ -59,7 +59,8 @@
       <h3>Import Traders (CSV)</h3>
       <p class="tag" style="margin-bottom: 12px;">
         Required: <code>displayName, bio, tier, roi30d, winRate</code> ·
-        Optional: <code>followers, totalTrades, performanceFee, platformFee</code>
+        Optional: <code>followers, totalTrades, performanceFee, platformFee, aum</code>
+        <br>AUM is calculated automatically from followers and tier; add an <code>aum</code> column only to set a specific starting figure.
       </p>
       <input type="file" id="csv-file" accept=".csv" style="margin-bottom: 12px;" />
       <div style="display:flex; gap:8px; flex-wrap:wrap;">

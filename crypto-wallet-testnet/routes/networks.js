@@ -3,13 +3,13 @@ const router = express.Router();
 
 const NETWORKS = [
   {
-    id: 'TRC20',
-    name: 'Tron (TRC20)',
-    color: '#ef4444',
-    confirmations: 19,
-    explorer: 'https://tronscan.org/#/address/',
+    id: 'BTC',
+    name: 'Bitcoin (BTC)',
+    color: '#f7931a',
+    confirmations: 3,
+    explorer: 'https://mempool.space/address/',
     currencies: [
-      { symbol: 'USDT', minDeposit: 1,  minWithdraw: 10, fee: 1,   decimals: 2 }
+      { symbol: 'BTC', minDeposit: 0.00005, minWithdraw: 0.0001, fee: 0.00002, decimals: 8 }
     ]
   },
   {
